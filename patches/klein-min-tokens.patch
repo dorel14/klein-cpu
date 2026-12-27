@@ -1,0 +1,20 @@
+diff --git a/src/conditioning/llm_conditioner.cpp b/src/conditioning/llm_conditioner.cpp
+index 8c5bf66..d01fc72 100644
+--- a/src/conditioning/llm_conditioner.cpp
++++ b/src/conditioning/llm_conditioner.cpp
+@@ -1,3 +1,4 @@
++#include <cstdlib>
+ #include "conditioning/llm_conditioner.h"
+ 
+ #include <algorithm>
+@@ -1276,6 +1277,10 @@ struct LLMEmbedder : public Conditioner {
+         } else if (version == VERSION_FLUX2_KLEIN) {
+             prompt_template_encode_start_idx = 0;
+             min_length                       = 512;
++            // klein pads prompts to 512 tokens; shorter padding means fewer tokens per step
++            if (const char* v = std::getenv("SD_KLEIN_MIN_TOKENS")) {
++                min_length = std::max(0, std::min(512, std::atoi(v)));
++            }
+             out_layers                       = {9, 18, 27};
+ 
+             prompt = system_prefix("<|im_start|>user\n");

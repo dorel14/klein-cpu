@@ -1,0 +1,5 @@
+*.gguf
+*.safetensors
+*.part
+/models/
+/out/
