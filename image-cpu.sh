@@ -12,7 +12,7 @@ BIN=${BIN:-$BASE/src/build/bin/sd-cli}
 MODEL=${MODEL:-klein}
 export SD_KLEIN_MIN_TOKENS=${TOKENS:-64}
 case $MODEL in
-  klein) DIT=${DIT:-$M/klein-q4_K.gguf};    LLM=${LLM:-$M/te4.gguf};        TAE=$M/tae2.safetensors; SAMPLE=(--steps "${STEPS:-3}");;
+  klein) DIT=${DIT:-$M/klein-q4_K.gguf};    LLM=${LLM:-$M/te4-abl.gguf};   TAE=$M/tae2.safetensors; SAMPLE=(--steps "${STEPS:-3}");;
   qwen)  DIT=${DIT:-$M/dit-Q4_K.gguf}; LLM=${LLM:-$M/te-Q3_K_M.gguf}; TAE=$M/tae.safetensors;  SAMPLE=(--sigmas qwen-image-2.1-turbo --steps 8);;
   *) echo "MODEL doit valoir klein ou qwen"; exit 1;;
 esac
@@ -46,7 +46,8 @@ setup() {
       "$BIN" -M convert --diffusion-model "$M/klein-full.safetensors" -o "$M/klein-q4_K.part.gguf" --type q4_K -t "$THREADS"
       mv "$M/klein-q4_K.part.gguf" "$M/klein-q4_K.gguf"; rm -f "$M/klein-full.safetensors"
     fi
-    dl unsloth/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf te4.gguf
+    # Text encoder abliterated (refusals retires)
+    dl mradermacher/Qwen3-4B-abliterated-GGUF/resolve/main/Qwen3-4B-abliterated.Q4_K_M.gguf te4-abl.gguf
     dl madebyollin/taef2/resolve/main/taef2.safetensors tae2.safetensors
   else
     dl AtomicChat/Qwen-Image-2.1-Turbo-GGUF/resolve/main/Qwen-Image-2.1-Turbo-AD-Q4_K.gguf dit-Q4_K.gguf
