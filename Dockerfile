@@ -1,7 +1,7 @@
 # klein-cpu : FLUX.2 Klein 4B + stable-diffusion.cpp (CPU) + MCP server
 # Build:  docker build -t klein-cpu .
 # Run MCP: docker compose up
-# Gen:     docker compose run --rm klein ./image-cpu.sh gen "prompt" portrait
+# Gen:     docker compose run --rm gen "prompt" portrait
 
 FROM debian:bookworm-slim AS build
 
@@ -14,15 +14,17 @@ WORKDIR /src
 
 COPY patches/klein-min-tokens.patch /tmp/klein-min-tokens.patch
 
+# AVX2 portable (pas GGML_NATIVE) : l'image tourne sur n'importe quel hote AVX2,
+# y compris une VM Proxmox type=host ou un i5-9500.
 RUN git clone --depth 1 https://github.com/leejet/stable-diffusion.cpp . \
     && git fetch --depth 1 origin "${SD_COMMIT}" \
     && git checkout "${SD_COMMIT}" \
     && git submodule update --init --recursive --depth 1 \
     && git apply /tmp/klein-min-tokens.patch \
-    && cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON \
+    && cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+         -DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON \
     && cmake --build build --target sd-cli -j"$(nproc)"
 
-# ---------------------------------------------------------------------------
 FROM debian:bookworm-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -40,19 +42,17 @@ COPY patches /app/patches
 RUN chmod +x /app/image-cpu.sh /usr/local/bin/sd-cli \
     && mkdir -p /data/models/loras /data/out
 
-# Chemins fixes dans le conteneur (volumes montes sur /data)
 ENV BASE=/data \
     BIN=/usr/local/bin/sd-cli \
     MODEL=klein \
     TOKENS=64 \
     STEPS=3 \
+    FA=1 \
     PYTHONUNBUFFERED=1 \
-    SD_KLEIN_MIN_TOKENS=64
+    SD_KLEIN_MIN_TOKENS=64 \
+    OMP_PROC_BIND=close \
+    OMP_PLACES=cores
 
 VOLUME ["/data/models", "/data/out"]
 
-# Par defaut : serveur MCP (stdio). Override pour shell / gen / setup.
 ENTRYPOINT ["python3", "/app/mcp_server.py"]
-# Exemples d'override :
-#   docker run --rm -v ... klein-cpu /app/image-cpu.sh setup
-#   docker run --rm -v ... --entrypoint /app/image-cpu.sh klein-cpu gen "prompt" portrait

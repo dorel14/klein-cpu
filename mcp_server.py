@@ -73,12 +73,10 @@ def _cores() -> int:
 
 
 def _build_prompt(prompt: str, loras: Optional[list[str]]) -> str:
-    """Ajoute les tags <lora:name:strength> s'ils ne sont pas deja dans le prompt."""
     p = prompt.strip()
     if not loras:
         return p
     for item in loras:
-        # formats acceptes: "name", "name:0.8", "<lora:name:0.8>"
         item = item.strip()
         if item.startswith("<lora:") and item.endswith(">"):
             tag = item
@@ -102,6 +100,7 @@ def status() -> str:
         f"LLM abl={MODELS / 'te4-abl.gguf'} ({'OK' if (MODELS / 'te4-abl.gguf').is_file() else 'manquant' })",
         f"TAE={MODELS / 'tae2.safetensors'} ({'OK' if (MODELS / 'tae2.safetensors').is_file() else 'manquant' })",
         f"LORAS dir={LORAS}",
+        f"FA={os.environ.get('FA', '1')} TOKENS={os.environ.get('TOKENS', os.environ.get('SD_KLEIN_MIN_TOKENS', '64'))}",
     ]
     if LORAS.is_dir():
         files = sorted(p.name for p in LORAS.iterdir() if p.suffix.lower() in {".safetensors", ".ckpt"})
@@ -135,6 +134,7 @@ def generate_image(
     threads: Optional[int] = None,
     loras: Optional[list[str]] = None,
     cfg_scale: float = 1.0,
+    flash_attn: bool = True,
 ) -> str:
     """
     Genere une image avec FLUX.2 klein 4B (CPU).
@@ -146,10 +146,10 @@ def generate_image(
         format: test | portrait | portrait-hd | carre | paysage | ou LxH (multiples de 32).
         seed: graine RNG.
         steps: nombre d'etapes (3 par defaut pour klein).
-        threads: threads CPU (defaut = cœurs physiques).
+        threads: threads CPU (defaut = cœurs physiques, pas HT).
         loras: liste optionnelle ["mon_style", "autre:0.7"] ajoutes au prompt.
-        cfg_scale: 1.0 recommande pour klein distille. Monter un peu (ex 1.5-2)
-            peut donner un peu plus d'effet au negative_prompt.
+        cfg_scale: 1.0 recommande pour klein distille.
+        flash_attn: --diffusion-fa (moins de RAM ; recommande).
     """
     if not BIN.is_file():
         return f"Erreur: binaire introuvable ({BIN}). Lance d'abord ./image-cpu.sh setup"
@@ -191,11 +191,16 @@ def generate_image(
         "--lora-model-dir", str(LORAS),
         "-o", str(out_path),
     ]
+    if flash_attn:
+        cmd.append("--diffusion-fa")
     if negative_prompt.strip():
         cmd.extend(["-n", negative_prompt.strip()])
 
     env = os.environ.copy()
     env.setdefault("SD_KLEIN_MIN_TOKENS", os.environ.get("TOKENS", "64"))
+    env["OMP_NUM_THREADS"] = str(t)
+    env.setdefault("OMP_PROC_BIND", "close")
+    env.setdefault("OMP_PLACES", "cores")
 
     t0 = time.time()
     try:
@@ -221,6 +226,7 @@ def generate_image(
         f"seed: {seed}\n"
         f"steps: {steps}\n"
         f"threads: {t}\n"
+        f"flash_attn: {flash_attn}\n"
         f"elapsed_s: {elapsed:.1f}\n"
         f"prompt: {full_prompt}\n"
         f"negative: {negative_prompt or '(vide)'}"
