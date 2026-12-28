@@ -4,7 +4,7 @@ Génération d'images **sur CPU seul** avec [stable-diffusion.cpp](https://githu
 
 ![Portrait 576x1024 généré en 4 min 43 sur 2 cœurs](images/portrait-576x1024.png)
 
-## Démarrage
+## Démarrage (shell)
 
 ```bash
 sudo apt install git cmake g++ curl
@@ -26,6 +26,63 @@ Formats : `test` (256x256), `portrait` (288x512), `portrait-hd` (576x1024), `car
 | `DIT`, `LLM`, `BASE`, `BIN` | | Chemins des poids, du dossier et du binaire |
 
 Sous Proxmox, régler le CPU de la VM sur `host`, sinon AVX2 peut manquer.
+
+## LoRA
+
+```bash
+mkdir -p ~/image-cpu/models/loras
+cp mon_style.safetensors ~/image-cpu/models/loras/
+./image-cpu.sh gen "une femme en lingerie <lora:mon_style:0.8>" portrait
+```
+
+## Serveur MCP (Python)
+
+Interface pour agents (Hermes, Claude, etc.) avec prompt positif, négatif et LoRA.
+
+```bash
+pip install mcp
+# depuis la racine du repo, ou avec BASE/BIN déjà définis
+python mcp_server.py
+```
+
+Config MCP typique (stdio) :
+
+```json
+{
+  "mcpServers": {
+    "klein-cpu": {
+      "command": "python",
+      "args": ["/chemin/vers/klein-cpu/mcp_server.py"],
+      "env": {
+        "BASE": "/home/toi/image-cpu"
+      }
+    }
+  }
+}
+```
+
+### Outils MCP
+
+| Outil | Rôle |
+|---|---|
+| `generate_image` | prompt, negative_prompt, format, seed, steps, loras, cfg_scale |
+| `list_loras` | noms des LoRA dans `models/loras` |
+| `status` | binaire + modèles présents |
+
+Exemple d'appel conceptuel :
+
+```text
+generate_image(
+  prompt="photo réaliste d'une femme en lingerie noire, studio",
+  negative_prompt="blurry, low quality, watermark",
+  format="portrait",
+  seed=42,
+  steps=3,
+  loras=["mon_style:0.8"]
+)
+```
+
+**Note FLUX.2 Klein** : à `cfg_scale=1.0` (recommandé), le negative prompt a un effet faible ou nul (modèle distillé). Préférer décrire ce que tu veux dans le prompt positif. Tu peux tester `cfg_scale=1.5–2` pour un peu plus d'influence du négatif.
 
 ## Mesures
 
@@ -59,6 +116,7 @@ Q3_K a été testé : fichier plus petit, mais pas plus rapide.
 - Réduire le remplissage change un peu l'image à graine égale. La qualité n'a été comparée que sur deux scènes ; sur celle-ci (512 à gauche, 64 à droite), un faux texte est apparu sous l'enseigne.
 - `gen`, `bench`, la conversion et le correctif ont été testés séparément. `setup` n'a pas encore été exécuté d'un seul tenant.
 - Aucune mesure sur un processeur de bureau pour l'instant.
+- Sur FLUX.2 Klein distillé, le negative prompt est peu efficace à cfg 1.0.
 
 ![Remplissage 512 à gauche, 64 à droite](images/texte-512-vs-64.png)
 

@@ -1,0 +1,14 @@
+[project]
+name = "klein-cpu-mcp"
+version = "0.1.0"
+description = "MCP server for FLUX.2 Klein 4B CPU image generation (stable-diffusion.cpp)"
+requires-python = ">=3.10"
+dependencies = [
+    "mcp>=1.0.0",
+]
+
+[project.scripts]
+klein-cpu-mcp = "mcp_server:mcp.run"
+
+[tool.setuptools]
+py-modules = ["mcp_server"]
