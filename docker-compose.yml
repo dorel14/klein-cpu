@@ -1,0 +1,66 @@
+services:
+  klein:
+    build: .
+    image: klein-cpu:latest
+    # MCP en stdio : utile avec un client qui pipe stdin/stdout.
+    # Pour un shell interactif : docker compose run --rm --entrypoint bash klein
+    stdin_open: true
+    tty: true
+    environment:
+      BASE: /data
+      BIN: /usr/local/bin/sd-cli
+      MODEL: klein
+      TOKENS: "${TOKENS:-64}"
+      STEPS: "${STEPS:-3}"
+      THREADS: "${THREADS:-}"
+      SD_KLEIN_MIN_TOKENS: "${TOKENS:-64}"
+    volumes:
+      # Poids (~5 Go) et LoRA — persistent hors image
+      - klein-models:/data/models
+      # Images generees
+      - ./out:/data/out
+      # LoRA locaux (optionnel) : decommenter et pointer vers ton dossier
+      # - ./loras:/data/models/loras:ro
+    # Limites raisonnables pour une machine 12-16 Go RAM
+    mem_limit: 10g
+    cpus: "${CPUS:-4}"
+
+  # One-shot setup (telecharge + quantifie les modeles dans le volume)
+  setup:
+    image: klein-cpu:latest
+    profiles: ["setup"]
+    entrypoint: ["/app/image-cpu.sh", "setup"]
+    environment:
+      BASE: /data
+      BIN: /usr/local/bin/sd-cli
+      MODEL: klein
+      TOKENS: "${TOKENS:-64}"
+      THREADS: "${THREADS:-}"
+    volumes:
+      - klein-models:/data/models
+      - ./out:/data/out
+    mem_limit: 12g
+
+  # One-shot generation
+  # Usage: docker compose run --rm gen "une femme en lingerie" portrait
+  gen:
+    image: klein-cpu:latest
+    profiles: ["gen"]
+    entrypoint: ["/app/image-cpu.sh", "gen"]
+    environment:
+      BASE: /data
+      BIN: /usr/local/bin/sd-cli
+      MODEL: klein
+      TOKENS: "${TOKENS:-64}"
+      STEPS: "${STEPS:-3}"
+      THREADS: "${THREADS:-}"
+      SD_KLEIN_MIN_TOKENS: "${TOKENS:-64}"
+    volumes:
+      - klein-models:/data/models
+      - ./out:/data/out
+      # - ./loras:/data/models/loras:ro
+    mem_limit: 10g
+    cpus: "${CPUS:-4}"
+
+volumes:
+  klein-models:

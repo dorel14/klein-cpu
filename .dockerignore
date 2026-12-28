@@ -1,0 +1,7 @@
+out/
+*.png
+.git/
+images/
+**/__pycache__/
+*.pyc
+.env
