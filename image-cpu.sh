@@ -29,19 +29,23 @@ dl() { # depot/chemin fichier
   curl -fL --retry 5 -C - -o "$M/$2.part" "https://huggingface.co/$1" && mv "$M/$2.part" "$M/$2"
 }
 setup() {
-  for c in git cmake g++ curl; do command -v $c >/dev/null || { echo "Il manque $c : sudo apt install git cmake g++ curl"; exit 1; }; done
   mkdir -p "$M" "$M/loras" "$OUT"
-  if [ ! -d "$BASE/src" ]; then
-    git clone https://github.com/leejet/stable-diffusion.cpp "$BASE/src"
-    git -C "$BASE/src" checkout "$COMMIT"
-    git -C "$BASE/src" submodule update --init --recursive --depth 1
+  # Docker / binaire preinstalle : ne pas recompiler
+  if [ -x "$BIN" ]; then
+    echo "Binaire present : $BIN (skip compile)"
+  else
+    for c in git cmake g++ curl; do command -v $c >/dev/null || { echo "Il manque $c : sudo apt install git cmake g++ curl"; exit 1; }; done
+    if [ ! -d "$BASE/src" ]; then
+      git clone https://github.com/leejet/stable-diffusion.cpp "$BASE/src"
+      git -C "$BASE/src" checkout "$COMMIT"
+      git -C "$BASE/src" submodule update --init --recursive --depth 1
+    fi
+    if ! grep -q SD_KLEIN_MIN_TOKENS "$BASE/src/src/conditioning/llm_conditioner.cpp"; then
+      git -C "$BASE/src" apply "$DIR/patches/klein-min-tokens.patch"
+    fi
+    cmake -S "$BASE/src" -B "$BASE/src/build" -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON
+    cmake --build "$BASE/src/build" --target sd-cli -j"${JOBS:-$CORES}"
   fi
-  # remplissage du texte reglable pour klein (origine : 512 jetons)
-  if ! grep -q SD_KLEIN_MIN_TOKENS "$BASE/src/src/conditioning/llm_conditioner.cpp"; then
-    git -C "$BASE/src" apply "$DIR/patches/klein-min-tokens.patch"
-  fi
-  cmake -S "$BASE/src" -B "$BASE/src/build" -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON
-  cmake --build "$BASE/src/build" --target sd-cli -j"${JOBS:-$CORES}"
   if [ "$MODEL" = klein ]; then
     if [ ! -s "$M/klein-q4_K.gguf" ]; then
       dl black-forest-labs/FLUX.2-klein-4B/resolve/main/flux-2-klein-4b.safetensors klein-full.safetensors
