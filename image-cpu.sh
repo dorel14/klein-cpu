@@ -5,6 +5,8 @@
 #   ./image-cpu.sh bench                          secondes/etape sur cette machine, selon les threads
 # Variables : TOKENS (remplissage du texte klein, defaut 64 ; 512 = origine)
 #             MODEL=klein|qwen, STEPS (klein seulement, defaut 3), THREADS, BASE, DIT, LLM
+# LoRA : place les .safetensors dans $BASE/models/loras puis utilise
+#        <lora:NOM_SANS_EXTENSION:FORCE> dans le prompt (ex: <lora:mon_style:0.8>)
 set -euo pipefail
 DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 BASE=${BASE:-$HOME/image-cpu}; M=$BASE/models; OUT=$BASE/out
@@ -28,7 +30,7 @@ dl() { # depot/chemin fichier
 }
 setup() {
   for c in git cmake g++ curl; do command -v $c >/dev/null || { echo "Il manque $c : sudo apt install git cmake g++ curl"; exit 1; }; done
-  mkdir -p "$M" "$OUT"
+  mkdir -p "$M" "$M/loras" "$OUT"
   if [ ! -d "$BASE/src" ]; then
     git clone https://github.com/leejet/stable-diffusion.cpp "$BASE/src"
     git -C "$BASE/src" checkout "$COMMIT"
@@ -60,9 +62,12 @@ setup() {
 run() { # largeur hauteur sortie prompt graine threads [options]
   local w=$1 h=$2 o=$3 p=$4 s=$5 t=$6; shift 6
   # te=disk : l'encodeur de texte est libere avant la generation, d'ou le faible pic de RAM
+  # --lora-model-dir : active les LoRA places dans models/loras via <lora:nom:force> dans le prompt
   "$BIN" --diffusion-model "$DIT" --llm "$LLM" --tae "$TAE" -p "$p" \
     --cfg-scale 1.0 --sampling-method euler -W "$w" -H "$h" --seed "$s" -t "$t" \
-    --params-backend te=disk -o "$o" "$@"
+    --params-backend te=disk \
+    --lora-model-dir "$M/loras" \
+    -o "$o" "$@"
 }
 gen() {
   local p=${1:?prompt manquant} f=${2:-portrait} s=${3:-42} d
@@ -82,4 +87,4 @@ bench() {
     else echo "$t threads : echec"; tail -5 "$log"; fi
   done
 }
-case ${1:-} in setup) setup;; gen) shift; gen "$@";; bench) bench;; *) sed -n '2,7p' "$0";; esac
+case ${1:-} in setup) setup;; gen) shift; gen "$@";; bench) bench;; *) sed -n '2,9p' "$0";; esac
