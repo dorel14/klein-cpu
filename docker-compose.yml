@@ -15,11 +15,12 @@ services:
       MCP_TRANSPORT: "${MCP_TRANSPORT:-streamable-http}"
       MCP_HOST: "0.0.0.0"
       MCP_PORT: "8002"
-      # Obligatoire : mets le meme token dans ton client MCP
       MCP_TOKEN: "${MCP_TOKEN:?Set MCP_TOKEN in .env or environment}"
     volumes:
       - klein-models:/data/models
       - ./out:/data/out
+      - ./image-cpu.sh:/app/image-cpu.sh:ro
+      - ./mcp_server.py:/app/mcp_server.py:ro
       # - ./loras:/data/models/loras:ro
     mem_limit: 10g
     cpus: "${CPUS:-4}"
@@ -38,9 +39,12 @@ services:
     volumes:
       - klein-models:/data/models
       - ./out:/data/out
+      - ./image-cpu.sh:/app/image-cpu.sh:ro
     mem_limit: 12g
 
-  # Usage: docker compose run --rm gen "une femme en lingerie" portrait
+  # STEPS : utiliser -e STEPS=6  OU  4e argument  OU  ligne STEPS= dans .env
+  #   docker compose --profile gen run --rm -e STEPS=6 gen "prompt" portrait
+  #   docker compose --profile gen run --rm gen "prompt" portrait 42 6
   gen:
     image: klein-cpu:latest
     profiles: ["gen"]
@@ -53,9 +57,11 @@ services:
       STEPS: "${STEPS:-3}"
       THREADS: "${THREADS:-}"
       SD_KLEIN_MIN_TOKENS: "${TOKENS:-64}"
+      FA: "${FA:-1}"
     volumes:
       - klein-models:/data/models
       - ./out:/data/out
+      - ./image-cpu.sh:/app/image-cpu.sh:ro
       # - ./loras:/data/models/loras:ro
     mem_limit: 10g
     cpus: "${CPUS:-4}"
