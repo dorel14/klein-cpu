@@ -21,9 +21,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
-from mcp.server.fastmcp import FastMCP
+try:
+    from mcp.server.mcpserver import MCPServer as _Server
+except ImportError:
+    from mcp.server.fastmcp import FastMCP as _Server  # mcp 1.x
 
-mcp = FastMCP(
+mcp = _Server(
     "klein-cpu",
     instructions=(
         "Generation d'images CPU via FLUX.2 klein 4B (stable-diffusion.cpp). "

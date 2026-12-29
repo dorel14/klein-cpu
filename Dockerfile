@@ -33,7 +33,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         curl ca-certificates python3 python3-pip python3-venv \
         libgomp1 \
     && rm -rf /var/lib/apt/lists/* \
-    && python3 -m pip install --break-system-packages --no-cache-dir "mcp>=1.0.0"
+    && python3 -m pip install --break-system-packages --no-cache-dir "mcp>=2,<3"
 
 WORKDIR /app
 
