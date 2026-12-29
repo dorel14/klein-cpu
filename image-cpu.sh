@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Generation d'images sur CPU : stable-diffusion.cpp + FLUX.2 klein 4B (defaut) ou Qwen-Image-2.1-Turbo
 #   ./image-cpu.sh setup                          compile et telecharge (klein ~10 Go telecharges, 4,8 Go gardes ; qwen ~9 Go)
-#   ./image-cpu.sh gen "prompt" [format] [graine] formats : test portrait portrait-hd carre paysage ou LxH
+#   ./image-cpu.sh gen "prompt" [format] [graine] [steps]
 #   ./image-cpu.sh bench                          secondes/etape sur cette machine, selon les threads
 # Variables : TOKENS (remplissage du texte klein, defaut 64 ; 512 = origine)
 #             MODEL=klein|qwen, STEPS (klein seulement, defaut 3), THREADS, BASE, DIT, LLM
@@ -15,8 +15,8 @@ BIN=${BIN:-$BASE/src/build/bin/sd-cli}
 MODEL=${MODEL:-klein}
 export SD_KLEIN_MIN_TOKENS=${TOKENS:-64}
 case $MODEL in
-  klein) DIT=${DIT:-$M/klein-q4_K.gguf};    LLM=${LLM:-$M/te4-abl.gguf};   TAE=$M/tae2.safetensors; SAMPLE=(--steps "${STEPS:-3}");;
-  qwen)  DIT=${DIT:-$M/dit-Q4_K.gguf}; LLM=${LLM:-$M/te-Q3_K_M.gguf}; TAE=$M/tae.safetensors;  SAMPLE=(--sigmas qwen-image-2.1-turbo --steps 8);;
+  klein) DIT=${DIT:-$M/klein-q4_K.gguf}; LLM=${LLM:-$M/te4-abl.gguf}; TAE=$M/tae2.safetensors;;
+  qwen)  DIT=${DIT:-$M/dit-Q4_K.gguf};  LLM=${LLM:-$M/te-Q3_K_M.gguf}; TAE=$M/tae.safetensors;;
   *) echo "MODEL doit valoir klein ou qwen"; exit 1;;
 esac
 # Cœurs physiques uniquement (HT souvent plus lent pour ggml)
@@ -26,10 +26,19 @@ THREADS=${THREADS:-$CORES}
 COMMIT=400a530   # version testee
 FA=${FA:-1}
 
-# Evite la contention OpenMP / ggml si libgomp est presente
 export OMP_NUM_THREADS="${OMP_NUM_THREADS:-$THREADS}"
 export OMP_PROC_BIND="${OMP_PROC_BIND:-close}"
 export OMP_PLACES="${OMP_PLACES:-cores}"
+
+# SAMPLE recalcule a chaque appel (STEPS peut changer via env ou argument)
+sample_args() {
+  local steps=${1:-${STEPS:-3}}
+  if [ "$MODEL" = qwen ]; then
+    echo --sigmas qwen-image-2.1-turbo --steps "${steps:-8}"
+  else
+    echo --steps "$steps"
+  fi
+}
 
 dl() { # depot/chemin fichier
   [ -s "$M/$2" ] && return 0
@@ -50,7 +59,6 @@ setup() {
     if ! grep -q SD_KLEIN_MIN_TOKENS "$BASE/src/src/conditioning/llm_conditioner.cpp"; then
       git -C "$BASE/src" apply "$DIR/patches/klein-min-tokens.patch"
     fi
-    # NATIVE sur la machine de build ; sous Docker preferer AVX2 portable (voir Dockerfile)
     cmake -S "$BASE/src" -B "$BASE/src/build" -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON
     cmake --build "$BASE/src/build" --target sd-cli -j"${JOBS:-$CORES}"
   fi
@@ -68,17 +76,14 @@ setup() {
     dl madebyollin/taeqi2_1/resolve/main/taeqi2_1.safetensors tae.safetensors
   fi
   grep -qw avx2 /proc/cpuinfo || echo "ATTENTION : AVX2 absent. Sous Proxmox, mets le type de CPU de la VM sur 'host'."
-  echo "Pret. THREADS=$THREADS FA=$FA TOKENS=$SD_KLEIN_MIN_TOKENS"
+  echo "Pret. THREADS=$THREADS FA=$FA TOKENS=$SD_KLEIN_MIN_TOKENS STEPS=${STEPS:-3}"
 }
 run() { # largeur hauteur sortie prompt graine threads [options]
   local w=$1 h=$2 o=$3 p=$4 s=$5 t=$6; shift 6
   local extra=()
-  # Flash attention diffusion : moins de RAM ; sur CPU souvent neutre ou leger gain memoire
   if [ "$FA" = "1" ] || [ "$FA" = "true" ] || [ "$FA" = "on" ]; then
     extra+=(--diffusion-fa)
   fi
-  # te=disk : encodeur texte decharge apres conditioning → pic RAM plus bas
-  # DiT reste en RAM (pas diffusion=disk) pour eviter le re-IO a chaque step
   "$BIN" --diffusion-model "$DIT" --llm "$LLM" --tae "$TAE" -p "$p" \
     --cfg-scale 1.0 --sampling-method euler -W "$w" -H "$h" --seed "$s" -t "$t" \
     --params-backend te=disk \
@@ -87,19 +92,21 @@ run() { # largeur hauteur sortie prompt graine threads [options]
     -o "$o" "$@"
 }
 gen() {
-  local p=${1:?prompt manquant} f=${2:-portrait} s=${3:-42} d
+  local p=${1:?prompt manquant} f=${2:-portrait} s=${3:-42} steps=${4:-${STEPS:-3}} d
   case $f in test) d=256x256;; portrait) d=288x512;; portrait-hd) d=576x1024;; carre) d=512x512;; paysage) d=512x288;; *) d=$f;; esac
   [[ $d =~ ^[0-9]+x[0-9]+$ ]] || { echo "Format inconnu : $f"; exit 1; }
   local w=${d%x*} h=${d#*x}
   (( w % 32 == 0 && h % 32 == 0 )) || { echo "Largeur et hauteur doivent etre multiples de 32"; exit 1; }
   mkdir -p "$OUT"; local o; o=$OUT/$(date +%Y%m%d-%H%M%S)-$d-$s.png
-  run "$w" "$h" "$o" "$p" "$s" "$THREADS" "${SAMPLE[@]}"
+  # shellcheck disable=SC2046
+  echo "gen: ${w}x${h} steps=$steps threads=$THREADS seed=$s" >&2
+  run "$w" "$h" "$o" "$p" "$s" "$THREADS" $(sample_args "$steps")
   echo "Image : $o"
 }
 bench() {
-  local log t; log=$(mktemp)
+  local log t steps=${STEPS:-3}; log=$(mktemp)
   for t in $(printf '%s\n' $(( CORES>2 ? CORES/2 : 1 )) "$CORES" "$(nproc)" | sort -nu); do
-    if run 256 256 "$log.png" "a red fox in snow" 42 "$t" "${SAMPLE[@]}" >"$log" 2>&1
+    if run 256 256 "$log.png" "a red fox in snow" 42 "$t" $(sample_args "$steps") >"$log" 2>&1
     then echo "$t threads : $(tr '\r' '\n' <"$log" | grep -oE '[0-9]/[0-9] - +[0-9.]+s/it' | tail -1)"
     else echo "$t threads : echec"; tail -5 "$log"; fi
   done
