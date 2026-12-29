@@ -29,7 +29,7 @@ services:
   setup:
     image: klein-cpu:latest
     profiles: ["setup"]
-    entrypoint: ["/app/image-cpu.sh", "setup"]
+    entrypoint: ["bash", "/app/image-cpu.sh", "setup"]
     environment:
       BASE: /data
       BIN: /usr/local/bin/sd-cli
@@ -42,13 +42,13 @@ services:
       - ./image-cpu.sh:/app/image-cpu.sh:ro
     mem_limit: 12g
 
-  # STEPS : utiliser -e STEPS=6  OU  4e argument  OU  ligne STEPS= dans .env
+  # STEPS : -e STEPS=6  OU  4e argument
   #   docker compose --profile gen run --rm -e STEPS=6 gen "prompt" portrait
   #   docker compose --profile gen run --rm gen "prompt" portrait 42 6
   gen:
     image: klein-cpu:latest
     profiles: ["gen"]
-    entrypoint: ["/app/image-cpu.sh", "gen"]
+    entrypoint: ["bash", "/app/image-cpu.sh", "gen"]
     environment:
       BASE: /data
       BIN: /usr/local/bin/sd-cli
