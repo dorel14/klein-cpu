@@ -1,13 +1,11 @@
 #!/usr/bin/env bash
 # Generation d'images sur CPU : stable-diffusion.cpp + FLUX.2 klein 4B (defaut) ou Qwen-Image-2.1-Turbo
-#   ./image-cpu.sh setup                          compile et telecharge (klein ~10 Go telecharges, 4,8 Go gardes ; qwen ~9 Go)
-#   ./image-cpu.sh gen "prompt" [format] [graine] [steps]
-#   ./image-cpu.sh bench                          secondes/etape sur cette machine, selon les threads
-# Variables : TOKENS (remplissage du texte klein, defaut 64 ; 512 = origine)
-#             MODEL=klein|qwen, STEPS (klein seulement, defaut 3), THREADS, BASE, DIT, LLM
-#             FA=1 (defaut) active --diffusion-fa (moins de RAM ; vitesse variable sur CPU)
-# LoRA : place les .safetensors dans $BASE/models/loras puis utilise
-#        <lora:NOM_SANS_EXTENSION:FORCE> dans le prompt (ex: <lora:mon_style:0.8>)
+#   ./image-cpu.sh setup
+#   ./image-cpu.sh gen "prompt" [format] [steps]
+#   ./image-cpu.sh bench
+# Args gen : prompt, format (portrait|...), steps (defaut STEPS ou 3)
+# Seed     : variable SEED (defaut 42) — plus en argument positionnel
+# Variables : TOKENS, MODEL, STEPS, THREADS, BASE, DIT, LLM, FA, SEED
 set -euo pipefail
 DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 BASE=${BASE:-$HOME/image-cpu}; M=$BASE/models; OUT=$BASE/out
@@ -19,18 +17,16 @@ case $MODEL in
   qwen)  DIT=${DIT:-$M/dit-Q4_K.gguf};  LLM=${LLM:-$M/te-Q3_K_M.gguf}; TAE=$M/tae.safetensors;;
   *) echo "MODEL doit valoir klein ou qwen"; exit 1;;
 esac
-# Cœurs physiques uniquement (HT souvent plus lent pour ggml)
 CORES=$(lscpu -p=CORE,SOCKET 2>/dev/null | grep -v '^#' | sort -u | wc -l)
 [ "$CORES" -ge 1 ] || CORES=$(nproc)
 THREADS=${THREADS:-$CORES}
-COMMIT=400a530   # version testee
+COMMIT=400a530
 FA=${FA:-1}
 
 export OMP_NUM_THREADS="${OMP_NUM_THREADS:-$THREADS}"
 export OMP_PROC_BIND="${OMP_PROC_BIND:-close}"
 export OMP_PLACES="${OMP_PLACES:-cores}"
 
-# SAMPLE recalcule a chaque appel (STEPS peut changer via env ou argument)
 sample_args() {
   local steps=${1:-${STEPS:-3}}
   if [ "$MODEL" = qwen ]; then
@@ -40,7 +36,7 @@ sample_args() {
   fi
 }
 
-dl() { # depot/chemin fichier
+dl() {
   [ -s "$M/$2" ] && return 0
   echo "Telechargement $2"
   curl -fL --retry 5 -C - -o "$M/$2.part" "https://huggingface.co/$1" && mv "$M/$2.part" "$M/$2"
@@ -78,7 +74,7 @@ setup() {
   grep -qw avx2 /proc/cpuinfo || echo "ATTENTION : AVX2 absent. Sous Proxmox, mets le type de CPU de la VM sur 'host'."
   echo "Pret. THREADS=$THREADS FA=$FA TOKENS=$SD_KLEIN_MIN_TOKENS STEPS=${STEPS:-3}"
 }
-run() { # largeur hauteur sortie prompt graine threads [options]
+run() {
   local w=$1 h=$2 o=$3 p=$4 s=$5 t=$6; shift 6
   local extra=()
   if [ "$FA" = "1" ] || [ "$FA" = "true" ] || [ "$FA" = "on" ]; then
@@ -92,14 +88,17 @@ run() { # largeur hauteur sortie prompt graine threads [options]
     -o "$o" "$@"
 }
 gen() {
-  local p=${1:?prompt manquant} f=${2:-portrait} s=${3:-42} steps=${4:-${STEPS:-3}} d
+  # gen "prompt" [format] [steps]
+  # seed = $SEED (defaut 42)
+  local p=${1:?prompt manquant} f=${2:-portrait} steps=${3:-${STEPS:-3}} s=${SEED:-42} d
   case $f in test) d=256x256;; portrait) d=288x512;; portrait-hd) d=576x1024;; carre) d=512x512;; paysage) d=512x288;; *) d=$f;; esac
   [[ $d =~ ^[0-9]+x[0-9]+$ ]] || { echo "Format inconnu : $f"; exit 1; }
   local w=${d%x*} h=${d#*x}
   (( w % 32 == 0 && h % 32 == 0 )) || { echo "Largeur et hauteur doivent etre multiples de 32"; exit 1; }
+  [[ "$steps" =~ ^[0-9]+$ ]] || { echo "steps invalide : $steps"; exit 1; }
   mkdir -p "$OUT"; local o; o=$OUT/$(date +%Y%m%d-%H%M%S)-$d-$s.png
+  echo "gen: ${w}x${h} steps=$steps threads=$THREADS seed=$s (STEPS env=${STEPS:-unset})" >&2
   # shellcheck disable=SC2046
-  echo "gen: ${w}x${h} steps=$steps threads=$THREADS seed=$s" >&2
   run "$w" "$h" "$o" "$p" "$s" "$THREADS" $(sample_args "$steps")
   echo "Image : $o"
 }
@@ -111,4 +110,4 @@ bench() {
     else echo "$t threads : echec"; tail -5 "$log"; fi
   done
 }
-case ${1:-} in setup) setup;; gen) shift; gen "$@";; bench) bench;; *) sed -n '2,10p' "$0";; esac
+case ${1:-} in setup) setup;; gen) shift; gen "$@";; bench) bench;; *) sed -n '2,9p' "$0";; esac
