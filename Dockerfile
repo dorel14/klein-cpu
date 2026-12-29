@@ -6,7 +6,7 @@
 FROM debian:bookworm-slim AS build
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        git cmake g++ curl ca-certificates \
+        git cmake build-essential curl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 # Hash complet obligatoire pour un fetch shallow (un short SHA n'est pas une ref distante)
