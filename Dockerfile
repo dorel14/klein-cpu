@@ -9,16 +9,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         git cmake g++ curl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-ARG SD_COMMIT=400a530
+# Hash complet obligatoire pour un fetch shallow (un short SHA n'est pas une ref distante)
+ARG SD_COMMIT=400a53052b71177602590abfb33f8a39829d7d0a
 WORKDIR /src
 
 COPY patches/klein-min-tokens.patch /tmp/klein-min-tokens.patch
 
 # AVX2 portable (pas GGML_NATIVE) : l'image tourne sur n'importe quel hote AVX2,
 # y compris une VM Proxmox type=host ou un i5-9500.
-RUN git clone --depth 1 https://github.com/leejet/stable-diffusion.cpp . \
+RUN git init \
+    && git remote add origin https://github.com/leejet/stable-diffusion.cpp \
     && git fetch --depth 1 origin "${SD_COMMIT}" \
-    && git checkout "${SD_COMMIT}" \
+    && git checkout FETCH_HEAD \
     && git submodule update --init --recursive --depth 1 \
     && git apply /tmp/klein-min-tokens.patch \
     && cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
