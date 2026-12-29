@@ -2,14 +2,14 @@
 """
 MCP server for klein-cpu / FLUX.2 Klein 4B (stable-diffusion.cpp on CPU).
 
-Tools:
-  - generate_image : positive + negative prompt, format, seed, steps, LoRA tags
-  - list_loras     : fichiers .safetensors / .ckpt dans models/loras
-  - status         : chemins, binaire, modeles presents
+Transport (env):
+  MCP_TRANSPORT=streamable-http (defaut) | sse | stdio
+  MCP_HOST=0.0.0.0
+  MCP_PORT=8002
+  MCP_TOKEN=<secret>   obligatoire en http/sse (Authorization: Bearer <token>)
 
-Note FLUX.2 Klein : a cfg-scale 1.0 le negative prompt a un effet faible ou nul
-(modele distille). Preferer reformuler en positif. Le parametre est quand meme
-expose pour les essais et pour MODEL=qwen.
+Endpoints streamable-http : http://host:8002/mcp
+Endpoints sse (legacy)     : http://host:8002/sse  +  /messages/
 """
 from __future__ import annotations
 
@@ -236,5 +236,59 @@ def generate_image(
     )
 
 
+def _run_http(transport: str) -> None:
+    """HTTP streamable-http ou SSE legacy, avec Bearer MCP_TOKEN."""
+    import secrets
+
+    import uvicorn
+    from starlette.middleware.base import BaseHTTPMiddleware
+    from starlette.requests import Request
+    from starlette.responses import JSONResponse, Response
+
+    host = os.environ.get("MCP_HOST", "0.0.0.0")
+    port = int(os.environ.get("MCP_PORT", "8002"))
+    expected = os.environ.get("MCP_TOKEN", "").strip()
+    if not expected:
+        raise SystemExit(
+            "MCP_TOKEN est obligatoire en mode HTTP/SSE. "
+            "Ex: export MCP_TOKEN=$(openssl rand -hex 24)"
+        )
+
+    class BearerAuthMiddleware(BaseHTTPMiddleware):
+        async def dispatch(self, request: Request, call_next):
+            # health sans auth pour les probes docker/k8s
+            if request.url.path in ("/health", "/healthz"):
+                return JSONResponse({"status": "ok", "service": "klein-cpu"})
+            auth = request.headers.get("authorization") or ""
+            token = ""
+            if auth.lower().startswith("bearer "):
+                token = auth[7:].strip()
+            elif auth.strip():
+                token = auth.strip()
+            if not token or not secrets.compare_digest(token, expected):
+                return JSONResponse({"error": "unauthorized"}, status_code=401)
+            return await call_next(request)
+
+    if transport == "sse":
+        app = mcp.sse_app()
+        path_hint = f"http://{host}:{port}/sse"
+    else:
+        # streamable-http (recommandé ; SSE legacy = transport=sse)
+        app = mcp.streamable_http_app()
+        path_hint = f"http://{host}:{port}/mcp"
+
+    app.add_middleware(BearerAuthMiddleware)
+
+    print(f"klein-cpu MCP {transport} on {path_hint}", flush=True)
+    print("Auth: Authorization: Bearer $MCP_TOKEN", flush=True)
+    uvicorn.run(app, host=host, port=port, log_level="info")
+
+
 if __name__ == "__main__":
-    mcp.run()
+    transport = os.environ.get("MCP_TRANSPORT", "streamable-http").strip().lower()
+    if transport in ("http", "streamable", "streamable-http", "streamable_http"):
+        _run_http("streamable-http")
+    elif transport == "sse":
+        _run_http("sse")
+    else:
+        mcp.run(transport="stdio")
